@@ -33,6 +33,7 @@ class AudioService {
   bool _disposed = false;
   bool _isAppActive = true;
   bool _isAdActive = false;
+  bool _isMusicPaused = false;
 
   List<String> _playlist = [];
   String? _currentTrackFile;
@@ -56,8 +57,14 @@ class AudioService {
   /// Whether a full-screen ad is currently active.
   bool get isAdActive => _isAdActive;
 
+  /// Whether background music is temporarily paused (e.g. during a gameplay
+  /// pause dialog) without blocking SFX or haptics.
+  bool get isMusicPaused => _isMusicPaused;
+
   /// True only when not disposed, app is in foreground, and no ad is active.
   bool get canPlayAudio => !_disposed && _isAppActive && !_isAdActive;
+
+  bool get _canPlayMusic => canPlayAudio && !_isMusicPaused;
 
   /// Observable title of the currently playing background music track, or `null`
   /// when music is stopped, disabled, or empty.
@@ -206,7 +213,7 @@ class AudioService {
       _currentTrackFile = _playlist.first;
     }
     _updateCurrentTrack();
-    if (canPlayAudio && musicEnabled) {
+    if (_canPlayMusic && musicEnabled) {
       await startBackgroundMusic();
     }
   }
@@ -306,7 +313,20 @@ class AudioService {
     if (_isAdActive) {
       unawaited(pauseBackgroundMusic());
       stopAllSfx();
-    } else if (canPlayAudio && musicEnabled) {
+    } else if (_canPlayMusic && musicEnabled) {
+      unawaited(startBackgroundMusic());
+    }
+  }
+
+  /// Temporarily pauses or resumes background music (for example while a
+  /// gameplay pause menu is open) without blocking UI sound effects or haptics.
+  void setMusicPaused(bool paused) {
+    if (_disposed || _isMusicPaused == paused) return;
+    _isMusicPaused = paused;
+
+    if (_isMusicPaused) {
+      unawaited(pauseBackgroundMusic());
+    } else if (_canPlayMusic && musicEnabled) {
       unawaited(startBackgroundMusic());
     }
   }
@@ -318,7 +338,7 @@ class AudioService {
     if (!_isAppActive) {
       unawaited(pauseBackgroundMusic());
       stopAllSfx();
-    } else if (canPlayAudio && musicEnabled) {
+    } else if (_canPlayMusic && musicEnabled) {
       unawaited(startBackgroundMusic());
     }
   }
@@ -379,13 +399,13 @@ class AudioService {
         _updateCurrentTrack();
         if (nextTrack == null) {
           unawaited(stopBackgroundMusic());
-        } else if (_isInitialized && canPlayAudio) {
+        } else if (_isInitialized && _canPlayMusic) {
           unawaited(_playFile(nextTrack));
         }
       } else if (_currentTrackFile == null && _playlist.isNotEmpty) {
         _currentTrackFile = _playlist.first;
         _updateCurrentTrack();
-        if (_isInitialized && canPlayAudio) {
+        if (_isInitialized && _canPlayMusic) {
           unawaited(_playFile(_currentTrackFile!));
         }
       } else {
@@ -394,7 +414,7 @@ class AudioService {
             _musicPlayer != null &&
             _musicPlayer!.state != AudioPlaybackState.playing &&
             _currentTrackFile != null &&
-            canPlayAudio) {
+            _canPlayMusic) {
           unawaited(startBackgroundMusic());
         }
       }
@@ -407,7 +427,7 @@ class AudioService {
           _musicPlayer != null &&
           _musicPlayer!.state != AudioPlaybackState.playing &&
           _currentTrackFile != null &&
-          canPlayAudio) {
+          _canPlayMusic) {
         unawaited(startBackgroundMusic());
       }
     }
@@ -485,7 +505,7 @@ class AudioService {
     _currentTrackFile = file;
     _updateCurrentTrack();
 
-    if (!canPlayAudio) return;
+    if (!_canPlayMusic) return;
     await _playFile(file);
   }
 
@@ -494,7 +514,7 @@ class AudioService {
     if (player == null ||
         !_isInitialized ||
         _disposed ||
-        !canPlayAudio ||
+        !_canPlayMusic ||
         !musicEnabled ||
         kIsWeb) {
       return;
@@ -507,7 +527,7 @@ class AudioService {
         if (_disposed ||
             generation != _playbackGeneration ||
             !musicEnabled ||
-            !canPlayAudio) {
+            !_canPlayMusic) {
           return;
         }
       }
@@ -515,7 +535,7 @@ class AudioService {
       await player.playAsset(file);
       if (_disposed || generation != _playbackGeneration) return;
       _loadedTrackFile = file;
-      if (!canPlayAudio || !musicEnabled) {
+      if (!_canPlayMusic || !musicEnabled) {
         await player.pause();
       }
     } catch (e) {
@@ -527,7 +547,7 @@ class AudioService {
   Future<void> startBackgroundMusic() async {
     if (_disposed ||
         !_isInitialized ||
-        !canPlayAudio ||
+        !_canPlayMusic ||
         !musicEnabled ||
         kIsWeb) {
       _updateCurrentTrack();
@@ -559,7 +579,7 @@ class AudioService {
       try {
         await player.resume();
         if (_disposed || generation != _playbackGeneration) return;
-        if (!canPlayAudio || !musicEnabled) {
+        if (!_canPlayMusic || !musicEnabled) {
           await player.pause();
         } else {
           _updateCurrentTrack();
@@ -613,7 +633,7 @@ class AudioService {
       unawaited(stopBackgroundMusic());
       return;
     }
-    if (canPlayAudio && musicEnabled) {
+    if (_canPlayMusic && musicEnabled) {
       unawaited(_playFile(nextTrack, stopFirst: false));
     }
   }

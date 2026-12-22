@@ -1181,6 +1181,75 @@ void main() {
         expect(service.currentTrackTitle, isNull);
       },
     );
+
+    test(
+      'setMusicPaused pauses BGM without blocking SFX or haptics, ignores auto-resume events, and resumes on clear',
+      () async {
+        final store = FullAudioSettingsStore(selectedBgTracks: const [_t0]);
+        final backend = FakeAudioBackend();
+        final service = AudioService(
+          settings: store,
+          config: _sampleConfig,
+          backend: backend,
+        );
+        addTearDown(() {
+          service.dispose();
+          store.dispose();
+        });
+
+        await service.init();
+        final musicPlayer = backend.musicPlayer!;
+        expect(musicPlayer.state, AudioPlaybackState.playing);
+        expect(service.isMusicPaused, isFalse);
+
+        // Pausing music holds BGM paused while keeping SFX/haptics available.
+        service.setMusicPaused(true);
+        await Future<void>.delayed(Duration.zero);
+        expect(service.isMusicPaused, isTrue);
+        expect(service.canPlayAudio, isTrue);
+        expect(musicPlayer.state, AudioPlaybackState.paused);
+
+        final dotPlayer = backend.sfxPlayersForAsset('audio/v2/dot.wav').single;
+        service.playSfx('dot');
+        await service.hapticLight();
+        expect(dotPlayer.resumeCount, 1);
+        expect(backend.hapticCalls, ['light']);
+
+        // Settings updates, lifecycle resume, and ad dismissal must NOT unpause BGM.
+        store.setMusicVolume(0.6);
+        store.setSelectedBgTracks(const [_t0, _t1]);
+        service.handleLifecycleChange(AppLifecycleState.paused);
+        service.handleLifecycleChange(AppLifecycleState.resumed);
+        service.setAdActive(true);
+        service.setAdActive(false);
+        await Future<void>.delayed(Duration.zero);
+        expect(musicPlayer.state, AudioPlaybackState.paused);
+
+        // Unpausing resumes BGM when musicEnabled && canPlayAudio.
+        service.setMusicPaused(false);
+        await Future<void>.delayed(Duration.zero);
+        expect(service.isMusicPaused, isFalse);
+        expect(musicPlayer.state, AudioPlaybackState.playing);
+
+        // If ad is active when music is unpaused, BGM waits until ad ends.
+        service.setMusicPaused(true);
+        service.setAdActive(true);
+        service.setMusicPaused(false);
+        await Future<void>.delayed(Duration.zero);
+        expect(musicPlayer.state, AudioPlaybackState.paused);
+
+        service.setAdActive(false);
+        await Future<void>.delayed(Duration.zero);
+        expect(musicPlayer.state, AudioPlaybackState.playing);
+
+        // If musicEnabled is false when music is unpaused, BGM stays stopped.
+        service.setMusicPaused(true);
+        store.setMusicEnabled(false);
+        service.setMusicPaused(false);
+        await Future<void>.delayed(Duration.zero);
+        expect(musicPlayer.state, AudioPlaybackState.stopped);
+      },
+    );
   });
 
   group(
